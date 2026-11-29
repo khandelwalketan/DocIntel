@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DocIntel</title>
+<style>
+  :root { --bg:#f7f7f8; --fg:#1b1b1f; --card:#fff; --line:#e3e3e8; --accent:#4f46e5; --bad:#b42318; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#121214; --fg:#ececf0; --card:#1c1c20; --line:#2c2c33; --accent:#818cf8; --bad:#f97066; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+  header { display:flex; justify-content:space-between; align-items:center; padding:12px 20px;
+           border-bottom:1px solid var(--line); background:var(--card); }
+  main { max-width:880px; margin:24px auto; padding:0 16px; display:grid; gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  h2 { margin:0 0 10px; font-size:16px; }
+  input, select, button { font:inherit; padding:8px 10px; border-radius:8px; border:1px solid var(--line);
+                          background:var(--bg); color:var(--fg); }
+  button { background:var(--accent); color:#fff; border:0; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--fg); border:1px solid var(--line); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  table { width:100%; border-collapse:collapse; }
+  td, th { text-align:left; padding:6px 4px; border-bottom:1px solid var(--line); font-size:14px; }
+  .pill { padding:2px 8px; border-radius:99px; border:1px solid var(--line); font-size:12px; }
+  .err { color:var(--bad); min-height:1.4em; }
+  .hidden { display:none; }
+  .ws { cursor:pointer; padding:6px 8px; border-radius:6px; }
+  .ws:hover, .ws.sel { background:var(--bg); outline:1px solid var(--line); }
+</style>
+</head>
+<body>
+<header><strong>DocIntel</strong><span id="who"></span></header>
+<main>
+  <section id="auth" class="card">
+    <h2>Sign in</h2>
+    <div class="row">
+      <input id="email" type="email" placeholder="email" autocomplete="username">
+      <input id="password" type="password" placeholder="password (8+ chars)" autocomplete="current-password">
+      <button id="login">Log in</button>
+      <button id="register" class="ghost">Register</button>
+    </div>
+    <p id="auth-err" class="err" role="alert"></p>
+  </section>
+
+  <section id="app" class="hidden">
+    <div class="card">
+      <h2>Workspaces</h2>
+      <div class="row"><input id="ws-name" placeholder="New workspace name"><button id="ws-create">Create</button>
+      <button id="logout" class="ghost">Log out</button></div>
+      <div id="ws-list"></div>
+    </div>
+    <div class="card hidden" id="docs-card">
+      <h2 id="docs-title">Documents</h2>
+      <div class="row"><input id="file" type="file" accept=".pdf,.docx,.txt,.md,.html"><button id="upload">Upload</button></div>
+      <p id="doc-err" class="err" role="alert"></p>
+      <table><thead><tr><th>Name</th><th>Size</th><th>Status</th><th></th></tr></thead><tbody id="docs"></tbody></table>
+    </div>
+  </section>
+</main>
+<script>
+const API = "/api/v1";
+let token = null, wsId = null;
+const $ = (id) => document.getElementById(id);
+
+async function api(path, opts = {}) {
+  const headers = Object.assign({}, opts.headers || {});
+  if (token) headers.Authorization = "Bearer " + token;
+  if (opts.json) { headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(opts.json); }
+  const res = await fetch(API + path, Object.assign({}, opts, { headers }));
+  if (res.status === 204) return null;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail || res.statusText));
+  return data;
+}
+
+function show(loggedIn) {
+  $("auth").classList.toggle("hidden", loggedIn);
+  $("app").classList.toggle("hidden", !loggedIn);
+}
+
+async function login(email, password) {
+  const r = await api("/auth/login", { method: "POST", json: { email, password } });
+  token = r.access_token;
+  sessionStorage.setItem("token", token);
+  await start();
+}
+
+async function start() {
+  try {
+    const me = await api("/auth/me");
+    $("who").textContent = me.email;
+    show(true);
+    await loadWorkspaces();
+  } catch (e) { token = null; sessionStorage.removeItem("token"); show(false); }
+}
+
+async function loadWorkspaces() {
+  const list = await api("/workspaces");
+  const box = $("ws-list"); box.replaceChildren();
+  list.forEach((w) => {
+    const d = document.createElement("div");
+    d.className = "ws" + (w.id === wsId ? " sel" : "");
+    d.textContent = w.name + "  ·  " + w.role;
+    d.onclick = () => { wsId = w.id; $("docs-title").textContent = "Documents — " + w.name; loadWorkspaces(); loadDocs(); };
+    box.appendChild(d);
+  });
+}
+
+async function loadDocs() {
+  if (!wsId) return;
+  $("docs-card").classList.remove("hidden");
+  const r = await api(`/workspaces/${wsId}/documents`);
+  const tb = $("docs"); tb.replaceChildren();
+  r.items.forEach((d) => {
+    const tr = document.createElement("tr");
+    const cells = [d.filename, (d.size_bytes / 1024).toFixed(1) + " KB"];
+    cells.forEach((t) => { const td = document.createElement("td"); td.textContent = t; tr.appendChild(td); });
+    const st = document.createElement("td"); const p = document.createElement("span");
+    p.className = "pill"; p.textContent = d.status; st.appendChild(p); tr.appendChild(st);
+    const act = document.createElement("td"); const b = document.createElement("button");
+    b.className = "ghost"; b.textContent = "Delete";
+    b.onclick = async () => { try { await api(`/workspaces/${wsId}/documents/${d.id}`, { method: "DELETE" }); loadDocs(); }
+                              catch (e) { $("doc-err").textContent = e.message; } };
+    act.appendChild(b); tr.appendChild(act); tb.appendChild(tr);
+  });
+}
+
+$("login").onclick = async () => {
+  $("auth-err").textContent = "";
+  try { await login($("email").value, $("password").value); } catch (e) { $("auth-err").textContent = e.message; }
+};
+$("register").onclick = async () => {
+  $("auth-err").textContent = "";
+  try {
+    await api("/auth/register", { method: "POST", json: { email: $("email").value, password: $("password").value } });
+    await login($("email").value, $("password").value);
+  } catch (e) { $("auth-err").textContent = e.message; }
+};
+$("logout").onclick = () => { token = null; wsId = null; sessionStorage.removeItem("token"); show(false); };
+$("ws-create").onclick = async () => {
+  const name = $("ws-name").value.trim(); if (!name) return;
+  await api("/workspaces", { method: "POST", json: { name } }); $("ws-name").value = ""; loadWorkspaces();
+};
+$("upload").onclick = async () => {
+  $("doc-err").textContent = "";
+  const f = $("file").files[0]; if (!f || !wsId) return;
+  const fd = new FormData(); fd.append("file", f);
+  try { await api(`/workspaces/${wsId}/documents`, { method: "POST", body: fd }); $("file").value = ""; loadDocs(); }
+  catch (e) { $("doc-err").textContent = e.message; }
+};
+
+token = sessionStorage.getItem("token");
+if (token) start();
+</script>
+</body>
+</html>
