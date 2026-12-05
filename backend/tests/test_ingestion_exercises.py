@@ -1,4 +1,3 @@
-
 """Classify failures as transient (retry) or permanent (fail now).
 
 Why it matters: retrying a corrupt PDF wastes workers and delays the user's answer.

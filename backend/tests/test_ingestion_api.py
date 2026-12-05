@@ -9,6 +9,8 @@ async def _upload(client, headers, ws, file=TXT):
         files={"file": file},
         headers=headers,
     )
+
+
 async def test_upload_queues_job_and_dispatches_after_commit(client, make_user, no_real_dispatch):
     h = await make_user()
     ws = await create_workspace(client, h)

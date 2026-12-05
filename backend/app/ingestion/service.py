@@ -207,8 +207,13 @@ def run_job(
             s,
             job_id,
             worker_id,
-            {"status": "succeeded", "error_kind": None, "last_error": None,
-             "locked_at": None, "locked_by": None},
+            {
+                "status": "succeeded",
+                "error_kind": None,
+                "last_error": None,
+                "locked_at": None,
+                "locked_by": None,
+            },
         ):
             return JobResult("lost_lease")
         _set_document(s, doc_id, status="indexed", error_message=None)
@@ -262,7 +267,6 @@ def reap(
     if recovered:
         log.info("reaper_recovered_jobs", count=recovered)
     return recovered
-
 
 
 def recover_stale_leases(

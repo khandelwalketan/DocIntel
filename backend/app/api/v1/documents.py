@@ -1,4 +1,3 @@
-
 import hashlib
 import os
 import uuid
@@ -195,9 +194,7 @@ async def list_documents(
         base = base.where(Document.status == document_status)
 
     # Count documents AFTER applying the filter.
-    total = await db.scalar(
-        select(func.count()).select_from(base.subquery())
-    ) or 0
+    total = await db.scalar(select(func.count()).select_from(base.subquery())) or 0
 
     # Fetch the requested page.
     rows = await db.scalars(
