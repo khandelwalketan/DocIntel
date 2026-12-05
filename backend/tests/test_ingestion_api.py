@@ -4,9 +4,11 @@ TXT = ("notes.txt", b"ingest me", "text/plain")
 
 
 async def _upload(client, headers, ws, file=TXT):
-    return await client.post(f"/api/v1/workspaces/{ws}/documents", files={"file": file}, headers=headers)
-
-
+    return await client.post(
+        f"/api/v1/workspaces/{ws}/documents",
+        files={"file": file},
+        headers=headers,
+    )
 async def test_upload_queues_job_and_dispatches_after_commit(client, make_user, no_real_dispatch):
     h = await make_user()
     ws = await create_workspace(client, h)
