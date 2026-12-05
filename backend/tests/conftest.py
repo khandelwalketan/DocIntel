@@ -1,6 +1,7 @@
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 
+import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -12,6 +13,16 @@ from app.db.session import get_db
 from app.main import app
 
 AuthFactory = Callable[[str], Awaitable[dict[str, str]]]
+
+
+@pytest.fixture(autouse=True)
+def no_real_dispatch(monkeypatch) -> list[str]:
+    """Never talk to Redis in tests. Returns the list of job ids that would have been sent."""
+    sent: list[str] = []
+    monkeypatch.setattr(
+        "app.ingestion.dispatch.enqueue_job", lambda job_id: sent.append(str(job_id))
+    )
+    return sent
 
 
 @pytest_asyncio.fixture

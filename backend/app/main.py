@@ -9,7 +9,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
-from app.api.v1 import auth, documents, workspaces
+from app.api.v1 import auth, documents, ingestion, workspaces
 from app.db.session import SessionLocal
 
 structlog.configure(
@@ -43,6 +43,7 @@ API_PREFIX = "/api/v1"
 app.include_router(auth.router, prefix=API_PREFIX)
 app.include_router(workspaces.router, prefix=API_PREFIX)
 app.include_router(documents.router, prefix=API_PREFIX)
+app.include_router(ingestion.router, prefix=API_PREFIX)
 
 
 @app.get("/healthz", tags=["ops"])

@@ -151,6 +151,9 @@ $("upload").onclick = async () => {
   catch (e) { $("doc-err").textContent = e.message; }
 };
 
+// Poll so status moves from uploaded -> processing -> indexed/failed without a page reload.
+setInterval(() => { if (wsId && !$("app").classList.contains("hidden")) loadDocs().catch(() => {}); }, 3000);
+
 token = sessionStorage.getItem("token");
 if (token) start();
 </script>

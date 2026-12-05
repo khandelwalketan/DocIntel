@@ -13,8 +13,26 @@ class Settings(BaseSettings):
     jwt_secret: str = DEFAULT_JWT_SECRET
     jwt_algorithm: str = "HS256"
     access_token_minutes: int = 60
-    storage_dir: str = "./.data/storage"
     max_upload_bytes: int = 25 * 1024 * 1024
+
+    # Object storage: "local" (filesystem, used by tests) or "s3" (MinIO locally, R2/S3 later)
+    storage_backend: str = "local"
+    storage_dir: str = "./.data/storage"
+    s3_endpoint_url: str = "http://localhost:9000"
+    s3_access_key: str = "minioadmin"
+    s3_secret_key: str = "minioadmin"
+    s3_bucket: str = "docintel-documents"
+
+    # Celery / Redis
+    redis_url: str = "redis://localhost:6379/0"
+
+    # Ingestion job policy
+    ingestion_max_attempts: int = 5
+    ingestion_retry_base_seconds: float = 5.0
+    ingestion_retry_cap_seconds: float = 300.0
+    ingestion_lease_seconds: int = 900  # a worker that stops heartbeating loses its job after this
+    ingestion_dispatch_grace_seconds: int = 30  # reaper: re-dispatch jobs never sent to Celery
+    ingestion_redispatch_after_seconds: int = 300  # reaper: re-send jobs sitting queued too long
 
 
 @lru_cache

@@ -27,6 +27,8 @@ services:
     ports: ["6333:6333", "6334:6334"]
     volumes: [qdrantdata:/qdrant/storage]
 
+  # S3-compatible object storage. MinIO's Docker Hub image is no longer available, so this
+  # uses the community replacement. Verify the image starts and accepts MINIO_ROOT_* env vars.
   minio:
     image: pgsty/silo:latest
     command: server /data --console-address ":9001"
@@ -35,6 +37,29 @@ services:
       MINIO_ROOT_PASSWORD: minioadmin
     ports: ["9000:9000", "9001:9001"]
     volumes: [miniodata:/data]
+
+  # Background workers (Phase 2). They share the backend image and read the same .env values.
+  worker:
+    build: ./backend
+    command: celery -A app.worker.celery_app worker --loglevel=info --concurrency=2
+    environment:
+      DATABASE_URL: postgresql+asyncpg://docintel:docintel@postgres:5432/docintel
+      REDIS_URL: redis://redis:6379/0
+      STORAGE_BACKEND: s3
+      S3_ENDPOINT_URL: http://minio:9000
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  # Celery beat runs the reaper every minute. Run exactly one beat process.
+  beat:
+    build: ./backend
+    command: celery -A app.worker.celery_app beat --loglevel=info
+    environment:
+      DATABASE_URL: postgresql+asyncpg://docintel:docintel@postgres:5432/docintel
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      redis: { condition: service_healthy }
 
   # Local LLM. Start with: docker compose --profile gpu up -d ollama
   # Requires NVIDIA Container Toolkit. Alternatively install Ollama natively on your OS.
