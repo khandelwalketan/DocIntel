@@ -17,11 +17,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import structlog
 from sqlalchemy import and_, or_, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
 from app.db.models import Document, IngestionJob
@@ -51,7 +52,10 @@ def _claim(
         .where(
             or_(
                 IngestionJob.status == "queued",
-                and_(IngestionJob.status == "running", IngestionJob.locked_at < lease_cutoff),
+                and_(
+                    IngestionJob.status == "running",
+                    IngestionJob.locked_at < lease_cutoff,
+                ),
             )
         )
         .values(
@@ -60,7 +64,11 @@ def _claim(
             locked_at=now,
             locked_by=worker_id,
         )
-        .returning(IngestionJob.attempts, IngestionJob.max_attempts, IngestionJob.document_id)
+        .returning(
+            IngestionJob.attempts,
+            IngestionJob.max_attempts,
+            IngestionJob.document_id,
+        )
     )
     row = s.execute(stmt).first()
     s.commit()
@@ -71,17 +79,20 @@ def _claim(
 
 def _fenced_update(s: Session, job_id: UUID, worker_id: str, values: dict[str, Any]) -> bool:
     """Update the job only if we still hold the lease. Returns False if we lost it."""
-    res = s.execute(
-        update(IngestionJob)
-        .where(
-            IngestionJob.id == job_id,
-            IngestionJob.locked_by == worker_id,
-            IngestionJob.status == "running",
-        )
-        .values(**values)
+    res = cast(
+        CursorResult[Any],
+        s.execute(
+            update(IngestionJob)
+            .where(
+                IngestionJob.id == job_id,
+                IngestionJob.locked_by == worker_id,
+                IngestionJob.status == "running",
+            )
+            .values(**values)
+        ),
     )
     s.commit()
-    return bool(res.rowcount == 1)
+    return res.rowcount == 1
 
 
 def _set_document(s: Session, doc_id: UUID, **values: Any) -> None:
@@ -216,6 +227,7 @@ def run_job(
             },
         ):
             return JobResult("lost_lease")
+
         _set_document(s, doc_id, status="indexed", error_message=None)
         log.info("ingestion_job_succeeded", job_id=str(job_id), attempt=attempts)
         return JobResult("succeeded")
@@ -251,19 +263,23 @@ def reap(
                 )
             )
         )
+
         for job in never_sent + sitting_queued:
             try:
                 dispatch(job.id)
             except Exception:
                 log.warning("reaper_dispatch_failed", job_id=str(job.id))
                 continue
+
             # Bumps updated_at through onupdate, so the job is not re-sent on the next tick.
             s.execute(
                 update(IngestionJob).where(IngestionJob.id == job.id).values(dispatched_at=now)
             )
             recovered += 1
+
         recovered += recover_stale_leases(s, now, lease_seconds)
         s.commit()
+
     if recovered:
         log.info("reaper_recovered_jobs", count=recovered)
     return recovered
@@ -297,22 +313,25 @@ def recover_stale_leases(
             new_status = "dead"
             message = "Worker lease expired; maximum attempts reached."
 
-        result = s.execute(
-            update(IngestionJob)
-            .where(
-                IngestionJob.id == job.id,
-                IngestionJob.status == "running",
-                IngestionJob.locked_at == job.locked_at,
-                IngestionJob.locked_by == job.locked_by,
-            )
-            .values(
-                status=new_status,
-                error_kind="transient",
-                last_error=message,
-                locked_at=None,
-                locked_by=None,
-                dispatched_at=None,
-            )
+        result = cast(
+            CursorResult[Any],
+            s.execute(
+                update(IngestionJob)
+                .where(
+                    IngestionJob.id == job.id,
+                    IngestionJob.status == "running",
+                    IngestionJob.locked_at == job.locked_at,
+                    IngestionJob.locked_by == job.locked_by,
+                )
+                .values(
+                    status=new_status,
+                    error_kind="transient",
+                    last_error=message,
+                    locked_at=None,
+                    locked_by=None,
+                    dispatched_at=None,
+                )
+            ),
         )
 
         # Another worker or reaper may have changed this job already.
