@@ -56,6 +56,7 @@ def seed(
     storage: MemStorage,
     *,
     content: bytes = CONTENT,
+    filename: str = "t.txt",
     size: int | None = None,
     max_attempts: int = 5,
     job_status: str = "queued",
@@ -78,7 +79,7 @@ def seed(
         doc = Document(
             workspace_id=ws.id,
             title="t",
-            filename="t.txt",
+            filename=filename,
             content_type="text/plain",
             size_bytes=len(content) if size is None else size,
             sha256=uuid.uuid4().hex + uuid.uuid4().hex[:32],

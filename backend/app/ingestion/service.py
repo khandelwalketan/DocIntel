@@ -1,3 +1,4 @@
+
 """Ingestion job logic.
 
 Everything here takes a plain sync session factory and a storage object, so the logic can be
@@ -14,6 +15,7 @@ Key ideas:
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -21,13 +23,16 @@ from typing import Any, cast
 from uuid import UUID
 
 import structlog
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
-from app.db.models import Document, IngestionJob
+from app.db.models import Chunk, Document, IngestionJob
 from app.ingestion.errors import PermanentIngestionError, classify
 from app.ingestion.retry_policy import backoff_seconds
+from app.parsing.chunking import TextChunk, chunk_blocks, chunk_id
+from app.parsing.cleaning import clean_blocks
+from app.parsing.parsers import parse
 from app.storage import Storage
 
 log = structlog.get_logger()
@@ -72,12 +77,16 @@ def _claim(
     )
     row = s.execute(stmt).first()
     s.commit()
+
     if row is None:
         return None
+
     return int(row.attempts), int(row.max_attempts), UUID(str(row.document_id))
 
 
-def _fenced_update(s: Session, job_id: UUID, worker_id: str, values: dict[str, Any]) -> bool:
+def _fenced_update(
+    s: Session, job_id: UUID, worker_id: str, values: dict[str, Any]
+) -> bool:
     """Update the job only if we still hold the lease. Returns False if we lost it."""
     res = cast(
         CursorResult[Any],
@@ -100,8 +109,31 @@ def _set_document(s: Session, doc_id: UUID, **values: Any) -> None:
     s.commit()
 
 
+def _replace_chunks(s: Session, doc: Document, chunks: list[TextChunk]) -> None:
+    """Replace the document's chunks in one transaction. Chunk ids are deterministic, so a
+    re-run produces the same ids and the result is idempotent."""
+    s.execute(delete(Chunk).where(Chunk.document_id == doc.id))
+
+    s.add_all(
+        Chunk(
+            id=chunk_id(doc.id, c),
+            document_id=doc.id,
+            workspace_id=doc.workspace_id,
+            position=c.position,
+            kind=c.kind,
+            text=c.text,
+            char_count=len(c.text),
+            page_start=c.page_start,
+            page_end=c.page_end,
+            heading_path=list(c.heading_path),
+        )
+        for c in chunks
+    )
+
+    s.commit()
+
+
 def _verify_source(doc: Document, data: bytes) -> None:
-    # 2a: the only check. 2b replaces this with parse -> clean -> chunk -> embed -> index.
     if len(data) != doc.size_bytes:
         raise PermanentIngestionError(
             f"stored size {len(data)} does not match recorded size {doc.size_bytes}"
@@ -120,8 +152,12 @@ def _handle_failure(
     base_seconds: float,
     cap_seconds: float,
 ) -> JobResult:
+    # Discard any half-finished writes from the failed attempt.
+    s.rollback()
+
     kind = classify(exc)
     message = f"{type(exc).__name__}: {exc}"[:2000]
+
     log.warning(
         "ingestion_attempt_failed",
         job_id=str(job_id),
@@ -132,6 +168,7 @@ def _handle_failure(
 
     if kind == "transient" and attempts < max_attempts:
         delay = backoff_seconds(attempts, base_seconds, cap_seconds)
+
         if not _fenced_update(
             s,
             job_id,
@@ -145,10 +182,14 @@ def _handle_failure(
             },
         ):
             return JobResult("lost_lease")
-        _set_document(s, doc_id, error_message=message)  # document stays "processing"
+
+        # Document stays "processing" while the job is retried.
+        _set_document(s, doc_id, error_message=message)
+
         return JobResult("retry", retry_in=delay)
 
     final = "dead" if kind == "transient" else "failed"
+
     if not _fenced_update(
         s,
         job_id,
@@ -162,7 +203,9 @@ def _handle_failure(
         },
     ):
         return JobResult("lost_lease")
+
     _set_document(s, doc_id, status="failed", error_message=message)
+
     return JobResult(final)
 
 
@@ -178,29 +221,68 @@ def run_job(
     now: datetime | None = None,
 ) -> JobResult:
     now = now or datetime.now(UTC)
+
     with session_factory() as s:
         claim = _claim(s, job_id, now, lease_seconds, worker_id)
+
         if claim is None:
             log.info("ingestion_job_skipped", job_id=str(job_id))
             return JobResult("skipped")
+
         attempts, max_attempts, doc_id = claim
 
         doc = s.get(Document, doc_id)
+
         if doc is None or doc.status == "deleting":
             _fenced_update(
                 s,
                 job_id,
                 worker_id,
-                {"status": "cancelled", "locked_at": None, "locked_by": None},
+                {
+                    "status": "cancelled",
+                    "locked_at": None,
+                    "locked_by": None,
+                },
             )
             return JobResult("cancelled")
 
         _set_document(s, doc_id, status="processing")
 
         try:
+            # 1. Read the uploaded file from storage.
             data = storage.get(doc.storage_key)
+
+            # 2. Check that the stored file has the expected size.
             _verify_source(doc, data)
-            # 2b: parse, clean, chunk, extract metadata, embed and index happen here.
+
+            # 3. Parse the file based on its extension.
+            parsed = parse(os.path.splitext(doc.filename)[1].lower(), data)
+
+            # 4. Clean extracted text blocks.
+            blocks = clean_blocks(parsed.blocks)
+
+            # 5. Handle scanned documents that need OCR.
+            if not blocks and parsed.needs_ocr:
+                raise PermanentIngestionError(
+                    "no extractable text; the document needs OCR, "
+                    "which is not supported yet"
+                )
+
+            # 6. Split the cleaned blocks into chunks and save them.
+            chunks = chunk_blocks(blocks)
+            _replace_chunks(s, doc, chunks)
+
+            # 7. Save document processing metadata.
+            _set_document(
+                s,
+                doc_id,
+                page_count=parsed.page_count,
+                needs_ocr=parsed.needs_ocr,
+            )
+
+            # Embedding and indexing (phase 3) will run here,
+            # before the document is marked as "indexed".
+
         except Exception as exc:
             return _handle_failure(
                 s,
@@ -214,6 +296,8 @@ def run_job(
                 cap_seconds=cap_seconds,
             )
 
+        # 8. Mark the job as successful only if this worker
+        # still owns the job lease.
         if not _fenced_update(
             s,
             job_id,
@@ -228,8 +312,15 @@ def run_job(
         ):
             return JobResult("lost_lease")
 
+        # 9. Mark the document as indexed.
         _set_document(s, doc_id, status="indexed", error_message=None)
-        log.info("ingestion_job_succeeded", job_id=str(job_id), attempt=attempts)
+
+        log.info(
+            "ingestion_job_succeeded",
+            job_id=str(job_id),
+            attempt=attempts,
+        )
+
         return JobResult("succeeded")
 
 
@@ -240,26 +331,31 @@ def reap(
     now: datetime,
     dispatch_grace_seconds: int,
     redispatch_after_seconds: int,
-    lease_seconds: int = 900,
 ) -> int:
     """Recover jobs that the commit-then-dispatch step missed. Returns the number recovered."""
     recovered = 0
+
     with session_factory() as s:
+        # Jobs created in the database but never sent to Celery.
         never_sent = list(
             s.scalars(
                 select(IngestionJob).where(
                     IngestionJob.status == "queued",
                     IngestionJob.dispatched_at.is_(None),
-                    IngestionJob.created_at < now - timedelta(seconds=dispatch_grace_seconds),
+                    IngestionJob.created_at
+                    < now - timedelta(seconds=dispatch_grace_seconds),
                 )
             )
         )
+
+        # Jobs sent to Celery but still queued for too long.
         sitting_queued = list(
             s.scalars(
                 select(IngestionJob).where(
                     IngestionJob.status == "queued",
                     IngestionJob.dispatched_at.is_not(None),
-                    IngestionJob.updated_at < now - timedelta(seconds=redispatch_after_seconds),
+                    IngestionJob.updated_at
+                    < now - timedelta(seconds=redispatch_after_seconds),
                 )
             )
         )
@@ -271,17 +367,24 @@ def reap(
                 log.warning("reaper_dispatch_failed", job_id=str(job.id))
                 continue
 
-            # Bumps updated_at through onupdate, so the job is not re-sent on the next tick.
+            # Bumps updated_at through onupdate, so the job
+            # is not re-sent on the next tick.
             s.execute(
-                update(IngestionJob).where(IngestionJob.id == job.id).values(dispatched_at=now)
+                update(IngestionJob)
+                .where(IngestionJob.id == job.id)
+                .values(dispatched_at=now)
             )
+
             recovered += 1
 
-        recovered += recover_stale_leases(s, now, lease_seconds)
+        # Also recover jobs whose workers crashed while processing.
+        recovered += recover_stale_leases(s, now)
+
         s.commit()
 
     if recovered:
         log.info("reaper_recovered_jobs", count=recovered)
+
     return recovered
 
 
@@ -290,11 +393,20 @@ def recover_stale_leases(
     now: datetime,
     lease_seconds: int = 900,
 ) -> int:
-    """Recover running jobs whose worker leases have expired."""
+    """Recover running jobs whose worker leases have expired.
+
+    If attempts remain, put the job back in the queue.
+    Otherwise, mark the job as dead and its document as failed.
+
+    Returns the number of jobs successfully recovered.
+    """
 
     recovered = 0
+
+    # A worker lease is stale when locked_at is older than this cutoff.
     lease_cutoff = now - timedelta(seconds=lease_seconds)
 
+    # Find running jobs whose leases have expired.
     stale_jobs = list(
         s.scalars(
             select(IngestionJob).where(
@@ -306,6 +418,7 @@ def recover_stale_leases(
     )
 
     for job in stale_jobs:
+        # Decide whether this job can be retried.
         if job.attempts < job.max_attempts:
             new_status = "queued"
             message = "Worker lease expired; job will be retried."
@@ -313,6 +426,8 @@ def recover_stale_leases(
             new_status = "dead"
             message = "Worker lease expired; maximum attempts reached."
 
+        # Update only if the job is still the same running attempt.
+        # This prevents changing a job that another worker has already claimed.
         result = cast(
             CursorResult[Any],
             s.execute(
