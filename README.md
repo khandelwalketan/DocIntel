@@ -3,7 +3,6 @@
 **A document intelligence platform built around hybrid retrieval-augmented generation (RAG).**
 
 [![CI](https://github.com/khandelwalketan/DocIntel/actions/workflows/ci.yml/badge.svg)](https://github.com/khandelwalketan/DocIntel/actions/workflows/ci.yml)
-
 > **Project status:** Active development. The current milestone provides the Phase 1 backend foundation. Document ingestion, embeddings, and retrieval are planned work; this repository does not yet provide end-to-end RAG.
 
 DocIntel is a workspace-based application for uploading and managing documents through an authenticated API and a minimal web UI. The codebase is being built in phases, with a focus on clear service boundaries, tenant isolation, and testable backend behavior.
