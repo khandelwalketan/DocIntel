@@ -327,52 +327,69 @@ def reap(
     now: datetime,
     dispatch_grace_seconds: int,
     redispatch_after_seconds: int,
+    lease_seconds: int = 900,
 ) -> int:
-    """Recover jobs that the commit-then-dispatch step missed. Returns the number recovered."""
+    """Recover undispatched, stuck queued, and stale-running jobs."""
     recovered = 0
+    jobs_to_dispatch: list[UUID] = []
 
     with session_factory() as s:
-        # Jobs created in the database but never sent to Celery.
-        never_sent = list(
+        # 1. Recover jobs whose workers crashed while processing.
+        recovered += recover_stale_leases(s, now, lease_seconds=lease_seconds)
+
+        # 2. Calculate the cutoffs for dispatch recovery.
+        dispatch_cutoff = now - timedelta(seconds=dispatch_grace_seconds)
+        redispatch_cutoff = now - timedelta(seconds=redispatch_after_seconds)
+
+        # 3. Find queued jobs that were never dispatched or need redispatch.
+        dispatch_condition = or_(
+            and_(
+                IngestionJob.dispatched_at.is_(None),
+                IngestionJob.created_at < dispatch_cutoff,
+            ),
+            and_(
+                IngestionJob.dispatched_at.is_not(None),
+                IngestionJob.updated_at < redispatch_cutoff,
+            ),
+        )
+
+        candidates = list(
             s.scalars(
-                select(IngestionJob).where(
+                select(IngestionJob.id).where(
                     IngestionJob.status == "queued",
-                    IngestionJob.dispatched_at.is_(None),
-                    IngestionJob.created_at < now - timedelta(seconds=dispatch_grace_seconds),
+                    dispatch_condition,
                 )
             )
         )
 
-        # Jobs sent to Celery but still queued for too long.
-        sitting_queued = list(
-            s.scalars(
-                select(IngestionJob).where(
-                    IngestionJob.status == "queued",
-                    IngestionJob.dispatched_at.is_not(None),
-                    IngestionJob.updated_at < now - timedelta(seconds=redispatch_after_seconds),
-                )
-            )
-        )
-
-        for job in never_sent + sitting_queued:
-            try:
-                dispatch(job.id)
-            except Exception:
-                log.warning("reaper_dispatch_failed", job_id=str(job.id))
-                continue
-
-            # Bumps updated_at through onupdate, so the job
-            # is not re-sent on the next tick.
-            s.execute(
-                update(IngestionJob).where(IngestionJob.id == job.id).values(dispatched_at=now)
+        # 4. Mark eligible jobs as dispatched.
+        # The conditional UPDATE prevents competing reapers from
+        # scheduling the same job simultaneously.
+        for job_id in candidates:
+            result = cast(
+                CursorResult[Any],
+                s.execute(
+                    update(IngestionJob)
+                    .where(
+                        IngestionJob.id == job_id,
+                        IngestionJob.status == "queued",
+                        dispatch_condition,
+                    )
+                    .values(dispatched_at=now, updated_at=now)
+                ),
             )
 
-            recovered += 1
+            if result.rowcount == 1:
+                jobs_to_dispatch.append(UUID(str(job_id)))
 
-        # Also recover jobs whose workers crashed while processing.
-        recovered += recover_stale_leases(s, now)
+        recovered += len(jobs_to_dispatch)
 
+        # 5. Commit before dispatching to Redis.
         s.commit()
+
+    # 6. Dispatch only after the database transaction succeeds.
+    for job_id in jobs_to_dispatch:
+        dispatch(job_id)
 
     if recovered:
         log.info("reaper_recovered_jobs", count=recovered)
