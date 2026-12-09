@@ -47,12 +47,15 @@ def upgrade() -> None:
     )
     op.create_index("ix_chunks_document_id", "chunks", ["document_id"])
     op.create_index("ix_chunks_workspace_id", "chunks", ["workspace_id"])
+
+
 op.create_index(
     "ux_chunks_document_position",
     "chunks",
     ["document_id", "position"],
     unique=True,
 )
+
 
 def downgrade() -> None:
     op.drop_table("chunks")

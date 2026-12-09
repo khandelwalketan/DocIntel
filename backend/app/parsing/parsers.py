@@ -212,7 +212,8 @@ def _parse_markdown(markdown: str) -> ParsedDocument:
 
 def _parse_text(text: str) -> ParsedDocument:
     blocks = [
-        Block("paragraph", para.strip(), None, ()) 
-        for para in re.split(r"\n\s*\n", text) if para.strip()
+        Block("paragraph", para.strip(), None, ())
+        for para in re.split(r"\n\s*\n", text)
+        if para.strip()
     ]
     return ParsedDocument(blocks, None, False)

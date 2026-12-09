@@ -1,4 +1,3 @@
-
 """End-to-end job pipeline on real sample files: parse -> clean -> chunk -> store."""
 
 from pathlib import Path
@@ -15,11 +14,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 def _chunks(factory, doc_id):
     with factory() as s:
         return list(
-            s.scalars(
-                select(Chunk)
-                .where(Chunk.document_id == doc_id)
-                .order_by(Chunk.position)
-            )
+            s.scalars(select(Chunk).where(Chunk.document_id == doc_id).order_by(Chunk.position))
         )
 
 

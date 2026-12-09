@@ -1,4 +1,3 @@
-
 """Ingestion job logic.
 
 Everything here takes a plain sync session factory and a storage object, so the logic can be
@@ -84,9 +83,7 @@ def _claim(
     return int(row.attempts), int(row.max_attempts), UUID(str(row.document_id))
 
 
-def _fenced_update(
-    s: Session, job_id: UUID, worker_id: str, values: dict[str, Any]
-) -> bool:
+def _fenced_update(s: Session, job_id: UUID, worker_id: str, values: dict[str, Any]) -> bool:
     """Update the job only if we still hold the lease. Returns False if we lost it."""
     res = cast(
         CursorResult[Any],
@@ -264,8 +261,7 @@ def run_job(
             # 5. Handle scanned documents that need OCR.
             if not blocks and parsed.needs_ocr:
                 raise PermanentIngestionError(
-                    "no extractable text; the document needs OCR, "
-                    "which is not supported yet"
+                    "no extractable text; the document needs OCR, which is not supported yet"
                 )
 
             # 6. Split the cleaned blocks into chunks and save them.
@@ -342,8 +338,7 @@ def reap(
                 select(IngestionJob).where(
                     IngestionJob.status == "queued",
                     IngestionJob.dispatched_at.is_(None),
-                    IngestionJob.created_at
-                    < now - timedelta(seconds=dispatch_grace_seconds),
+                    IngestionJob.created_at < now - timedelta(seconds=dispatch_grace_seconds),
                 )
             )
         )
@@ -354,8 +349,7 @@ def reap(
                 select(IngestionJob).where(
                     IngestionJob.status == "queued",
                     IngestionJob.dispatched_at.is_not(None),
-                    IngestionJob.updated_at
-                    < now - timedelta(seconds=redispatch_after_seconds),
+                    IngestionJob.updated_at < now - timedelta(seconds=redispatch_after_seconds),
                 )
             )
         )
@@ -370,9 +364,7 @@ def reap(
             # Bumps updated_at through onupdate, so the job
             # is not re-sent on the next tick.
             s.execute(
-                update(IngestionJob)
-                .where(IngestionJob.id == job.id)
-                .values(dispatched_at=now)
+                update(IngestionJob).where(IngestionJob.id == job.id).values(dispatched_at=now)
             )
 
             recovered += 1

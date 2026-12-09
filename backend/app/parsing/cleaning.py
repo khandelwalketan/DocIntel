@@ -1,5 +1,5 @@
 """Normalise extracted text before chunking, so identical content always
- produces identical chunks."""
+produces identical chunks."""
 
 import re
 import unicodedata

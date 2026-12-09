@@ -1,4 +1,3 @@
-
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 
@@ -29,9 +28,7 @@ def no_real_dispatch(monkeypatch) -> list[str]:
 
 
 @pytest_asyncio.fixture
-async def session_factory(
-    tmp_path, monkeypatch
-) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+async def session_factory(tmp_path, monkeypatch) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     """Async SQLite session factory for API tests."""
     engine = create_async_engine(
         "sqlite+aiosqlite://",
