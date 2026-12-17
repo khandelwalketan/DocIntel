@@ -1,3 +1,4 @@
+
 name: ci
 on:
   push:
@@ -17,4 +18,12 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy app
-      - run: uv run pytest -v
+      - run: uv run pytest -v -m "not ocr"
+
+      - name: Build OCR-enabled Docker image
+        working-directory: .
+        run: docker compose build worker
+
+      - name: Run OCR integration tests
+        working-directory: .
+        run: docker compose run --rm worker sh -c "uv sync && python -m pytest -m ocr -v"
