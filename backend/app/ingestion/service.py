@@ -1,4 +1,3 @@
-
 """Ingestion job logic.
 
 Everything here takes a plain sync session factory and a storage object, so the logic can be
