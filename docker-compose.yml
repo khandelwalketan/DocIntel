@@ -41,7 +41,7 @@ services:
   # Background workers (Phase 2). They share the backend image and read the same .env values.
   worker:
     build: ./backend
-    command: celery -A app.worker.celery_app worker --loglevel=info --concurrency=2
+    command: celery -A app.worker.celery_app worker -Q celery,ocr --loglevel=info --concurrency=2
     environment:
       DATABASE_URL: postgresql+asyncpg://docintel:docintel@postgres:5432/docintel
       REDIS_URL: redis://redis:6379/0

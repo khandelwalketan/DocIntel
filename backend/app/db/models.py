@@ -88,6 +88,9 @@ class Document(Base):
     status: Mapped[str] = mapped_column(String(16), default="uploaded")
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     page_count: Mapped[int | None] = mapped_column(Integer, nullable=True)  # PDFs only
+    # Set once OCR has produced a text-layer copy of the PDF. Parsing then reads that copy.
+    ocr_storage_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    ocr_engine_version: Mapped[str | None] = mapped_column(String(100), nullable=True)
     needs_ocr: Mapped[bool] = mapped_column(Boolean, default=False)  # some pages had no text
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
@@ -115,6 +118,7 @@ class IngestionJob(Base):
             "status in ('queued','running','succeeded','failed','dead','cancelled')",
             name="ck_ingestion_jobs_status",
         ),
+        CheckConstraint("job_type in ('parse','ocr')", name="ck_ingestion_jobs_job_type"),
         # At most one active job per document: a second upload cannot start a parallel run.
         Index(
             "ux_ingestion_active_per_document",
@@ -131,6 +135,7 @@ class IngestionJob(Base):
         ForeignKey("documents.id", ondelete="CASCADE"), index=True
     )
     status: Mapped[str] = mapped_column(String(16), default="queued")
+    job_type: Mapped[str] = mapped_column(String(16), default="parse")  # parse | ocr
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     max_attempts: Mapped[int] = mapped_column(Integer, default=5)
     error_kind: Mapped[str | None] = mapped_column(String(16), nullable=True)  # transient|permanent

@@ -234,7 +234,7 @@ def test_reaper_redispatches_jobs_never_sent(factory):
     sent: list = []
     recovered = reap(
         factory,
-        sent.append,
+        lambda job_id, job_type: sent.append(job_id),
         now=NOW,
         dispatch_grace_seconds=30,
         redispatch_after_seconds=300,
@@ -256,7 +256,13 @@ def test_reaper_redispatches_jobs_sitting_queued(factory):
     )
     sent: list = []
     assert (
-        reap(factory, sent.append, now=NOW, dispatch_grace_seconds=30, redispatch_after_seconds=300)
+        reap(
+            factory,
+            lambda job_id, job_type: sent.append(job_id),
+            now=NOW,
+            dispatch_grace_seconds=30,
+            redispatch_after_seconds=300,
+        )
         == 1
     )
     assert sent == [job_id]

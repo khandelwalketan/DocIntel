@@ -4,6 +4,8 @@ from app.core.config import get_settings
 
 PROCESS_TASK = "ingestion.process_job"
 REAP_TASK = "ingestion.reap_jobs"
+DEFAULT_QUEUE = "celery"
+OCR_QUEUE = "ocr"  # OCR is slow and CPU-heavy, so it gets its own queue
 
 celery_app = Celery(
     "docintel",

@@ -21,6 +21,7 @@ dependencies = [
   "pypdf>=4.2",
   "python-docx>=1.1",
   "beautifulsoup4>=4.12",
+  "ocrmypdf>=17",
 ]
 
 [dependency-groups]
@@ -41,7 +42,10 @@ asyncio_mode = "auto"
 pythonpath = ["."]
 testpaths = ["tests"]
 addopts = "-m 'not exercise'"
-markers = ["exercise: tests for learner exercises (run with: pytest -m exercise)"]
+markers = [
+  "exercise: tests for learner exercises (run with: pytest -m exercise)",
+  "ocr: needs OCRmyPDF and Tesseract installed (runs inside the Docker image)",
+]
 
 [tool.ruff]
 line-length = 100
